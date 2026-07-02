@@ -14,6 +14,51 @@ if linkage != nil
   use_frameworks! :linkage => linkage.to_sym
 end
 
+def apply_fmt_consteval_workaround(installer)
+  pods_root = installer.sandbox.root.to_s
+
+  installer.pods_project.targets.each do |target|
+    target_name = target.name.downcase
+    has_fmt_files = target.source_build_phase.files_references.any? do |file|
+      path = file.path.to_s
+      path.include?('fmt/') || path.include?('/fmt/') || path.end_with?('format.cc')
+    end
+
+    next unless target_name.include?('fmt') || has_fmt_files
+
+    target.build_configurations.each do |config|
+      config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++17'
+
+      definitions = config.build_settings['GCC_PREPROCESSOR_DEFINITIONS']
+      definitions = ['$(inherited)'] if definitions.nil?
+      definitions = [definitions] if definitions.is_a?(String)
+      definitions << 'FMT_USE_CONSTEVAL=0' unless definitions.include?('FMT_USE_CONSTEVAL=0')
+      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = definitions
+    end
+  end
+
+  Dir.glob(File.join(pods_root, '**', 'fmt', 'base.h')).each do |header_path|
+    contents = File.read(header_path)
+    next if contents.include?('Xcode 26 fmt consteval workaround')
+
+    patch = <<~FMT_PATCH
+      // Xcode 26 fmt consteval workaround.
+      #ifndef FMT_USE_CONSTEVAL
+      #  define FMT_USE_CONSTEVAL 0
+      #endif
+
+    FMT_PATCH
+
+    updated = if contents.include?('// Detect consteval')
+                contents.sub('// Detect consteval', "#{patch}// Detect consteval")
+              else
+                contents.gsub('#  define FMT_USE_CONSTEVAL 1', '#  define FMT_USE_CONSTEVAL 0')
+              end
+
+    File.write(header_path, updated) if updated != contents
+  end
+end
+
 target 'LostRuinsPharaohSands' do
   config = use_native_modules!
 
@@ -30,5 +75,7 @@ target 'LostRuinsPharaohSands' do
       :mac_catalyst_enabled => false,
       # :ccache_enabled => true
     )
+
+    apply_fmt_consteval_workaround(installer)
   end
 end
