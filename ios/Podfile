@@ -19,7 +19,13 @@ def apply_fmt_consteval_workaround(installer)
 
   installer.pods_project.targets.each do |target|
     target_name = target.name.downcase
-    has_fmt_files = target.source_build_phase.files_references.any? do |file|
+    source_files =
+      if target.respond_to?(:source_build_phase) && target.source_build_phase
+        target.source_build_phase.files_references
+      else
+        []
+      end
+    has_fmt_files = source_files.any? do |file|
       path = file.path.to_s
       path.include?('fmt/') || path.include?('/fmt/') || path.end_with?('format.cc')
     end
